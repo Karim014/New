@@ -1,0 +1,56 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [dentisqb-ios]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare app icon
+        run: |
+          base64 -D -i dentisqb-ios/icon-512.png.b64 -o /tmp/icon-512.png
+          sips -z 1024 1024 /tmp/icon-512.png --out dentisqb-ios/DentisQB/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: cd dentisqb-ios && xcodegen generate
+
+      - name: Build unsigned app
+        run: |
+          xcodebuild -project dentisqb-ios/DentisQB.xcodeproj \
+            -scheme DentisQB \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package IPA
+        run: |
+          APP=$(find build -name "DentisQB.app" -type d | head -1)
+          echo "App at: $APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -r DentisQB.ipa Payload
+          ls -la DentisQB.ipa
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ios-v1 --yes --cleanup-tag || true
+          gh release create ios-v1 DentisQB.ipa \
+            --title "DentisQB iOS v1" \
+            --notes "Unsigned DentisQB iOS wrapper build for AppDrop sideloading."
